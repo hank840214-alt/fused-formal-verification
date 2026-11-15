@@ -16,6 +16,8 @@ Entry point for "debug" and for formal verification. Quick debug stays here. Any
 
 ## Routing to fused-formal-verification
 
+Apply this table only after the escalation condition in Quick debug step 4 holds.
+
 | Situation | Mode |
 |---|---|
 | No model exists for this area; concurrency, state machine, money, sessions, retries | **Create** (Phase 0 → 1 → 2) |

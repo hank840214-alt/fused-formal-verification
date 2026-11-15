@@ -42,13 +42,13 @@
 // Known limits (best-effort, not a parser):
 //   - Braces inside strings, template literals (incl. nested ${}), comments and simple
 //     regex literals are ignored. A regex literal after `)` or `}` is read as division.
-//   - Return-type annotations that contain `{` (e.g. `): Promise<{a: 1}> {`) make the
-//     scanner take the wrong brace. Parameter lists are skipped by paren matching, so
-//     object types / defaults INSIDE the parens are fine.
+//   - Return types support named, generic, object, array, union and intersection types.
+//     Unsupported or ambiguous annotations fail extraction; use whole-file coverage instead.
+//     Known gap: an arrow whose return type is itself parenthesized (`(x): (A | B) => x`) fails.
 //   - Overloads: the first declaration that has a body wins.
 //   - Python: block end is by indentation (lines indented deeper than the `def`, blank
 //     lines inside are kept). Multi-line strings with text at lower indentation, or tab/space
-//     mixing, can cut the block short. Decorators are not part of the hash.
+//     mixing, can cut the block short. Decorator lines are included.
 //   - Only the covered body is hashed: a change in a helper it calls is NOT detected.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -141,15 +141,76 @@ function exprEnd(m, k) {
   return m.length;
 }
 
+// Scan a conservative subset of TS return types; never accept a type literal as a body.
+function returnBody(m, from) {
+  let needType = true, angles = 0, functionType = false;
+  for (let i = from; i < m.length;) {
+    const c = m[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === '=' && m[i + 1] === '>' && !needType && angles === 0) {
+      if (functionType) { functionType = false; needType = true; i += 2; continue; }
+      let k = i + 2;
+      while (k < m.length && /\s/.test(m[k])) k++;
+      return m[k] === '{' ? matchBrace(m, k) : exprEnd(m, k);
+    }
+    if ((c === '(' || c === '[') && needType) {
+      const stack = [c];
+      let j = i + 1;
+      for (; j < m.length && stack.length; j++) {
+        if ('([{'.includes(m[j])) stack.push(m[j]);
+        else if (')]}'.includes(m[j])) {
+          if ('([{'.indexOf(stack.pop()) !== ')]}'.indexOf(m[j])) return -1;
+        }
+      }
+      if (stack.length) return -1;
+      functionType = c === '(';
+      i = j; needType = false; continue;
+    }
+    if ((c === '"' || c === "'") && needType) {
+      const end = m.indexOf(c, i + 1);
+      if (end < 0) return -1;
+      i = end + 1; needType = false; continue;
+    }
+    if (c === '{') {
+      if (!needType && angles === 0) return matchBrace(m, i);
+      if (!needType) return -1;
+      const end = matchBrace(m, i);
+      if (end < 0) return -1;
+      i = end; needType = false; continue;
+    }
+    const name = /^[\w$]+(?:\.[\w$]+)*/.exec(m.slice(i));
+    if (name) {
+      if (!needType && name[0] !== 'is') return -1;
+      if (name[0] === 'asserts' && /^\s+[\w$]+\s+is\b/.test(m.slice(i + 7))) { i += 7; continue; }
+      i += name[0].length;
+      needType = ['is', 'asserts', 'keyof', 'typeof', 'readonly'].includes(name[0]);
+      functionType = false;
+      continue;
+    }
+    if (c === '<' && !needType) { angles++; needType = true; i++; continue; }
+    if (c === '>' && !needType && angles > 0) { angles--; i++; continue; }
+    if ('|&'.includes(c) && !needType || c === ',' && angles > 0 && !needType) {
+      needType = true; i++; continue;
+    }
+    if (c === '[' && m[i + 1] === ']' && !needType) { i += 2; continue; }
+    return -1;
+  }
+  return -1;
+}
+
 /** From `from`, find the function body: returns end index (exclusive) or -1. */
 function findBodyEnd(m, from) {
-  let depth = 0;
+  let depth = 0, prev = '';
   for (let i = from; i < m.length; i++) {
     const c = m[i];
+    const before = prev;
+    if (!/\s/.test(c)) prev = c;
     if (c === '(' || c === '[') depth++;
     else if (c === ')' || c === ']') { if (--depth < 0) return -1; }
     else if (depth === 0) {
       if (c === ';') return -1;
+      // Only a colon right after the parameter list is a return type (not `handleJoin: async (…) =>`).
+      if (c === ':' && before === ')') return returnBody(m, i + 1);
       if (c === '=' && m[i + 1] === '>') {
         let k = i + 2;
         while (k < m.length && /\s/.test(m[k])) k++;
@@ -230,12 +291,34 @@ function pyBlock(lines, i) {
   return lines.slice(i, last + 1);
 }
 
+function pyFunction(lines, i) {
+  const base = indentOf(lines[i]);
+  let start = i;
+  // Find the closest same-indent decorator, including multi-line argument lists.
+  while (start > 0) {
+    let k = start - 1;
+    while (k >= 0 && (lines[k].trim() === '' || /^\s*#/.test(lines[k]) || indentOf(lines[k]) > base
+      || /^\s*[)\]}]/.test(lines[k]))) k--;
+    if (k < 0 || indentOf(lines[k]) !== base || !lines[k].trimStart().startsWith('@')) break;
+    start = k;
+  }
+  return [...lines.slice(start, i), ...pyBlock(lines, i)].join('\n');
+}
+
 function extractPy(src, symbol) {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   const find = (re, from, to) => { for (let i = from; i < to; i++) if (re.test(lines[i])) return i; return -1; };
   if (symbol.startsWith('regex:')) {
-    const i = find(new RegExp(symbol.slice(6)), 0, lines.length);
-    return i < 0 ? null : pyBlock(lines, i).join('\n');
+    let i = find(new RegExp(symbol.slice(6)), 0, lines.length);
+    if (i >= 0 && lines[i].trimStart().startsWith('@')) {
+      // Walk past this decorator group only; a decorated class (or anything else) has no function to hash.
+      const base = indentOf(lines[i]);
+      let k = i + 1;
+      while (k < lines.length && (lines[k].trim() === '' || /^\s*#/.test(lines[k]) || indentOf(lines[k]) > base
+        || /^\s*[)\]}]/.test(lines[k]) || (indentOf(lines[k]) === base && lines[k].trimStart().startsWith('@')))) k++;
+      i = k < lines.length && indentOf(lines[k]) === base && /^\s*(?:async\s+)?def /.test(lines[k]) ? k : -1;
+    }
+    return i < 0 ? null : pyFunction(lines, i);
   }
   const cm = /^class\s+([\w$]+)\.([\w$]+)$/.exec(symbol);
   if (cm) {
@@ -243,10 +326,10 @@ function extractPy(src, symbol) {
     if (ci < 0) return null;
     const blk = pyBlock(lines, ci);
     const di = find(new RegExp(`^\\s*(?:async\\s+)?def\\s+${esc(cm[2])}\\s*\\(`), ci + 1, ci + blk.length);
-    return di < 0 ? null : pyBlock(lines, di).join('\n');
+    return di < 0 ? null : pyFunction(lines, di);
   }
   const di = find(new RegExp(`^\\s*(?:async\\s+)?def\\s+${esc(symbol)}\\s*\\(`), 0, lines.length);
-  return di < 0 ? null : pyBlock(lines, di).join('\n');
+  return di < 0 ? null : pyFunction(lines, di);
 }
 
 /** Extract the covered text for a symbol, or null when not found. */
@@ -311,7 +394,7 @@ export function run(argv, out = (s) => process.stdout.write(s + '\n'), err = (s)
   const mpath = isAbsolute(args.manifest) ? args.manifest : resolve(args.root, args.manifest);
   let manifest;
   try { manifest = JSON.parse(readFileSync(mpath, 'utf8')); } catch (e) { err(`cannot read manifest ${mpath}: ${e.message}`); return 2; }
-  if (!Array.isArray(manifest.covered)) { err('manifest has no "covered" array'); return 2; }
+  if (!Array.isArray(manifest.covered) || manifest.covered.length === 0) { err('manifest "covered" must be a non-empty array'); return 2; }
 
   const results = manifest.covered.map((e) => ({ file: e.file, symbol: e.symbol, keys: e.keys, label: entryLabel(e), expected: e.hash ?? null, ...computeEntry(args.root, e) }));
   const missing = results.filter((r) => r.status === 'MISSING');

@@ -33,7 +33,7 @@ The user does not need to know TLA+ or Lean. Every report must be readable witho
 
 ## Phase 1 — Sweep (breadth)
 
-5. Map every actor and every await/yield. Each await is a place another actor can interleave. A synchronous block between awaits, or one DB transaction, is ONE atomic step. The model must use exactly those steps:
+5. Map every actor and every await/yield. Each await is a place another actor can interleave. A synchronous block between awaits is ONE atomic step. For DB transactions, first confirm isolation level, locks and database semantics: only serializable transactions may be one step; otherwise split reads and writes. Use those facts to set atomic boundaries:
    - coarser hides real races;
    - finer invents races that cannot happen. Classic trap: a branch with no await (e.g. a loop that only awaits for some item kinds) is atomic as a whole. Check which paths actually await.
 6. Choose the tool by the question:
@@ -117,7 +117,13 @@ The reader (PM, designer, owner) decides whether the behavior is right. A counte
    - Then draw each bug path with pstack's script, one config per rule: `TLA2TOOLS=<tla2tools.jar> JAVA=<java> <pstack>/skills/statechart/scripts/statechart SPEC.tla --config RULE.cfg --view view.mjs --out DIR`. With the two env vars set it does not install anything through mise. The view gets vars as plain JS: a function is an object keyed by its domain, a set is an array, a record is an object. Above 500 states the chart holds only the bug paths, which is what the reader needs; a config where every rule holds writes no chart and the report says so.
    - A step whose two ends get the same label is not drawn, and a hidden step on a bug path is an error. So put into `state()` whatever changes along the bug path, such as "this device's session was removed", even when the stored data did not change. Example view: `examples/statechart-view-account-binding.mjs`.
    - Render with Pele (`pele@1.9.0`) when it can be installed; when the install is blocked, render the `.mmd` with headless Chrome and Mermaid 11 and keep the group colors (`teal`/`blue`/`orange`), `breaks` and `bugPath` classes in CSS.
-   - Without pstack: dump TLC's state graph (`-dump dot,actionlabels states.dot`) and run `scripts/tlc-dot-to-mermaid.mjs states.dot --view view.mjs --out chart.mmd` from this repo; same label mapping, Mermaid `stateDiagram-v2`, no group colors or per-rule reruns.
+   - Without pstack: dump TLC's state graph (`-dump dot,actionlabels states.dot`) and use the fallback renderer from the fused repo. Export `breaks(vars)` from `view.mjs` for the rule, generate the violating state IDs, then render:
+     ```sh
+     fused_repo="$HOME/fused-formal-verification" # change to where your fused repo checkout lives
+     FUSED_REPO="$fused_repo" node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs"; import {pathToFileURL} from "node:url"; const {parseDot,parseState}=await import(pathToFileURL(`${process.env.FUSED_REPO}/scripts/tlc-dot-to-mermaid.mjs`)); import {breaks} from "./view.mjs"; const bad=parseDot(readFileSync("states.dot","utf8")).nodes.filter(n=>breaks(parseState(n.label))).map(n=>n.id); writeFileSync("bad.json",JSON.stringify(bad));'
+     node "$fused_repo/scripts/tlc-dot-to-mermaid.mjs" states.dot --view view.mjs --breaks bad.json --out chart.mmd
+     ```
+     Same label mapping, Mermaid `stateDiagram-v2`, no group colors or per-rule reruns.
 8. Before handing a bug path to the reader, replay it against the real code, one step per action. If it does not occur, assume the model is wrong until shown otherwise.
 9. Hand off: the chart as a mermaid block, one line per bug (rule, the reader's sentence, the numbered path), what the model leaves out, and the command that regenerates it.
 

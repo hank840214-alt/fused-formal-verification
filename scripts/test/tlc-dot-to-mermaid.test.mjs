@@ -109,3 +109,13 @@ test('CLI: --view, --breaks, --out, --max-arrows warning', () => {
   assert.equal(r2.stderr, '');
   assert.equal(spawnSync(process.execPath, [CLI], { encoding: 'utf8' }).status, 2);
 });
+
+test('merged states use mayBreak for partial violations and breaks only for all', () => {
+  const view = { state: (v) => v.phase };
+  const partial = buildChart(parseDot(DOT), { view, breaks: [-5] }).text;
+  assert.match(partial, /class s0 mayBreak/);
+  assert.doesNotMatch(partial, /class s0 breaks/);
+  const all = buildChart(parseDot(DOT), { view, breaks: [-5, 7] }).text;
+  assert.match(all, /class s0 breaks/);
+  assert.doesNotMatch(all, /class s0 mayBreak/);
+});

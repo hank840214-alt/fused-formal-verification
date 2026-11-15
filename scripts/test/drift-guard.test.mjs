@@ -221,3 +221,105 @@ test('CLI: bad usage and manifest errors exit 2', () => {
   assert.equal(cli(root, 'bogus').status, 2);
   assert.equal(cli(root, 'check', '--manifest', 'nope.json').status, 2);
 });
+
+test('CLI: empty covered and no comparable entries fail without writing', () => {
+  const root = setup();
+  for (const covered of [[], [{ file: 'missing.ts', symbol: 'f' }]]) {
+    const path = join(root, 'formal/coverage.json');
+    const before = JSON.stringify({ covered });
+    writeFileSync(path, before);
+    for (const command of ['check', 'update']) {
+      const r = cli(root, command, '--json');
+      assert.notEqual(r.status, 0, r.stdout + r.stderr);
+      assert.equal(readFileSync(path, 'utf8'), before);
+    }
+  }
+});
+
+test('TS return object types include the real body and detect drift', () => {
+  for (const type of ['{ok:boolean}', 'Promise<{ok:boolean}>', '{ok:boolean} | null']) {
+    const source = `function f(): ${type} { return {ok:true}; }`;
+    assert.equal(extractSymbol(source, 'f', 'a.ts'), source);
+    assert.notEqual(sha256(extractSymbol(source, 'f', 'a.ts')),
+      sha256(extractSymbol(source.replace('ok:true', 'ok:false'), 'f', 'a.ts')));
+  }
+});
+
+test('CLI: unparseable TS return type cannot establish a baseline', () => {
+  const root = setup();
+  const path = join(root, 'formal/coverage.json');
+  const before = readFileSync(path, 'utf8');
+  writeFileSync(join(root, 'server/index.ts'), 'function handleJoin(): {ok:boolean};\n');
+  assert.notEqual(cli(root, 'update').status, 0);
+  assert.equal(readFileSync(path, 'utf8'), before);
+});
+
+test('Python decorator changes affect function and method hashes', () => {
+  for (const [source, symbol] of [
+    ['@lock\ndef f():\n    return True', 'f'],
+    ['class Room:\n    @lock(\n        mode="write"\n    )\n    @transaction\n    def f(self):\n        return True', 'class Room.f'],
+  ]) {
+    const text = extractSymbol(source, symbol, 'a.py');
+    assert.match(text, /@lock/);
+    assert.notEqual(sha256(text), sha256(extractSymbol(source.replace('@lock', '@no_lock'), symbol, 'a.py')));
+  }
+});
+
+for (const [name, source, symbol, expected] of [
+  ['typed expr arrow', 'const f = (x: number): number => x + 1;', 'f'],
+  ['typed block arrow', 'export const f = async (req: Req): Promise<void> => { await x; };', 'f', 'export const f = async (req: Req): Promise<void> => { await x; }'],
+  ['class arrow prop', 'class Room {\n  go = (x: number): void => { use(x); };\n}', 'class Room.go', '  go = (x: number): void => { use(x); }'],
+  ['regex typed handler', "app.post('/join', async (req: Req, res: Res): Promise<void> => { await x; });", "regex:^app\\.post\\('/join'", "app.post('/join', async (req: Req, res: Res): Promise<void> => { await x; }"],
+]) {
+  test(name, () => {
+    assert.equal(extractSymbol(source, symbol, 'a.ts'), expected ?? source);
+  });
+}
+
+for (const [name, type] of [
+  ['type predicate', 'x is Foo'], ['tuple', '[string, number]'],
+  ['parenthesized array', '(A | B)[]'], ['keyof', 'keyof T'],
+  ['function type', '() => void'], ['string literal union', '"a" | "b"'],
+]) {
+  test(`TS return type: ${name}`, () => {
+    const source = `function f(x): ${type} { return value; }`;
+    assert.equal(extractSymbol(source + '\nfunction after() {}', 'f', 'a.ts'), source);
+    assert.notEqual(sha256(extractSymbol(source, 'f', 'a.ts')),
+      sha256(extractSymbol(source.replace('return value', 'return changed'), 'f', 'a.ts')));
+  });
+}
+
+test('Python regex decorator includes the complete function', () => {
+  for (const prefix of ['', 'async ']) {
+    const source = `@app.route("/join")\n${prefix}def f():\n    return 1`;
+    const symbol = 'regex:^@app\\.route\\("/join"';
+    assert.equal(extractSymbol(source + '\ndef after():\n    pass', symbol, 'a.py'), source);
+    assert.notEqual(sha256(extractSymbol(source, symbol, 'a.py')),
+      sha256(extractSymbol(source.replace('return 1', 'return 2'), symbol, 'a.py')));
+  }
+});
+
+test('Python decorator backtracking includes intervening comments', () => {
+  const source = '@lock\n# keep this decorator\ndef f():\n    return 1';
+  assert.equal(extractSymbol(source, 'f', 'a.py'), source);
+  assert.notEqual(sha256(extractSymbol(source, 'f', 'a.py')),
+    sha256(extractSymbol(source.replace('@lock', '@unlock'), 'f', 'a.py')));
+});
+
+test('object property handler matched by regex is not read as a return type', () => {
+  for (const source of ['const h = {\n  handleJoin: async (req) => {\n    await 1;\n  },\n};',
+    'const h = {\n  handleJoin: async function (req) {\n    await 1;\n  },\n};']) {
+    const got = extractSymbol(source, 'regex:handleJoin', 'a.ts');
+    assert.ok(got && got.includes('await 1;'), source);
+  }
+});
+
+test('asserts return type extracts the body', () => {
+  const source = 'function check(x: unknown): asserts x is Foo {\n  if (!x) throw 1;\n}';
+  assert.equal(extractSymbol(source, 'check', 'a.ts'), source);
+});
+
+test('Python regex on a class decorator does not jump to a later def', () => {
+  const source = '@dataclass\nclass Room:\n    x = 1\n\ndef g():\n    return 2';
+  assert.equal(extractSymbol(source, 'regex:^@dataclass', 'a.py'), null);
+});

@@ -17,7 +17,7 @@
 
 ## 第一段：決定模式
 1. 找既有驗證：`~/formal-verification/<project>*`、repo 內 `formal/`、`*.tla`、`*.lean`、verify skill。有 → 先跑 **Maintain**（每個 check 給 in sync／updated／bug／blocked）。
-2. 沒有 → 列 3 到 5 個候選目標（承諾一句、壞了傷到誰一句、檔案:行號、為什麼測試打不到）。優先併發、狀態機、session、佇列、金流、帳號、權限。**【停下來問 Hank】** 挑一個。
+2. 沒有 → 列 3 到 5 個候選目標（承諾一句、壞了傷到誰一句、檔案:行號、為什麼測試打不到）。優先併發、狀態機、session、佇列、金流、帳號、權限。自行選最高風險目標並說明理由；只有程式碼無法判定時才 **【停下來問 Hank】**。
 
 ## 第二段：Create（Phase 1 掃雷 → Phase 2 鎖定）
 照 skill 做。硬性要求：原子步驟＝await 之間；每個 action 附檔案:行號；外部故障有上限；一次一個反例；每個反例在真程式重現並死在最後那條安全性斷言；守門設定一分鐘內跑完；mutation 表；重現測試標 todo；drift guard 用 `scripts/drift-guard.mjs`；用一個暫時的破壞性改動證明 skill 抓得到再還原；超時一律 inconclusive。

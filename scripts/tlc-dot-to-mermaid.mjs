@@ -17,7 +17,7 @@
 //
 // Model states with the same label collapse into one chart state; arrows with the same
 // (from, to, label) collapse into one. --breaks takes a JSON array of model state ids that
-// violate an invariant; a chart state containing any of them gets `classDef breaks`.
+// violate an invariant; a chart state gets `breaks` when all violate, `mayBreak` when only some do.
 // States TLC marks `style = filled` (initial states) get a `[*] -->` arrow.
 //
 // BEST EFFORT: the parser is written against the documented TLC dot format
@@ -134,12 +134,13 @@ export function buildChart(dot, { view = {}, breaks = [], maxArrows = 40 } = {})
     if (label === '') label = `state ${n.id}`;
     let info = byLabel.get(label);
     if (!info) {
-      info = { sid: `s${stateInfo.length}`, label, initial: false, breaks: false };
+      info = { sid: `s${stateInfo.length}`, label, initial: false, total: 0, bad: 0 };
       byLabel.set(label, info);
       stateInfo.push(info);
     }
     info.initial ||= n.initial;
-    info.breaks ||= breakSet.has(n.id);
+    info.total++;
+    if (breakSet.has(n.id)) info.bad++;
     modelToChart.set(n.id, info);
   }
   const arrowSeen = new Set();
@@ -167,10 +168,15 @@ export function buildChart(dot, { view = {}, breaks = [], maxArrows = 40 } = {})
   for (const s of stateInfo) lines.push(`  state "${q(s.label)}" as ${s.sid}`);
   for (const s of stateInfo) if (s.initial) lines.push(`  [*] --> ${s.sid}`);
   for (const a of arrows) lines.push(`  ${a.from} --> ${a.to}${a.label ? ` : ${q(a.label).replace(/:/g, '#58;')}` : ''}`);
-  const bad = stateInfo.filter((s) => s.breaks).map((s) => s.sid);
+  const bad = stateInfo.filter((s) => s.bad === s.total).map((s) => s.sid);
   if (bad.length) {
     lines.push('  classDef breaks fill:#fdd,stroke:#c00,stroke-width:2px,color:#600');
     lines.push(`  class ${bad.join(',')} breaks`);
+  }
+  const partial = stateInfo.filter((s) => s.bad > 0 && s.bad < s.total).map((s) => s.sid);
+  if (partial.length) {
+    lines.push('  classDef mayBreak fill:#ffe8b3,stroke:#b70,stroke-width:2px,color:#630');
+    lines.push(`  class ${partial.join(',')} mayBreak`);
   }
   return { text: lines.join('\n') + '\n', arrows: arrows.length, warnings };
 }

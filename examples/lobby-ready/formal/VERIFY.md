@@ -50,11 +50,13 @@ Tools: Node >= 20; Java 11+ (`JAVA=` to override; the macOS `/usr/bin/java` stub
 
 ## 4. The change was intended: re-sync
 
-1. Edit `Lobby.tla` so each action is again the code between awaits of the function it names.
-2. Run `gate.sh`. `MC_guard` must pass and `MC_mutant` must still break.
-3. `node scripts/drift-guard.mjs update --manifest formal/coverage.json --root examples/lobby-ready` (from the repo root). This writes the new hashes and the sync commit.
-4. Update the table in step 1 if a function was added or renamed.
-5. `formal/statechart.sh` to redraw `statechart.mmd`.
+Run every command below from the repo root.
+
+1. Edit `examples/lobby-ready/formal/Lobby.tla` so each action is again the code between awaits of the function it names.
+2. `node --test examples/lobby-ready/lobby.test.mjs`; align the model and mutation with the code before re-hashing.
+3. `node scripts/drift-guard.mjs update --manifest formal/coverage.json --root examples/lobby-ready`. This writes the new hashes and the sync commit.
+4. Run `examples/lobby-ready/formal/gate.sh` after updating hashes. All four rows must pass: drift, repros, `MC_guard` and `MC_mutant` (still breaks).
+5. Update the table in step 1 if a function was added or renamed; run `examples/lobby-ready/formal/statechart.sh` to redraw `examples/lobby-ready/formal/statechart.mmd`.
 
 ## Bounds and assumptions
 
