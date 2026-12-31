@@ -1,17 +1,17 @@
 ---
 name: formal-bug-hunt
-description: "Find concurrency or state-machine defects using bounded TLA+/Lean models and real-code repros. Use for explicit formal verification, 'debug', or unresolved interleavings; ordinary debugging stays lightweight, deep work routes to fused-formal-verification."
+description: "Find concurrency or state-machine defects with bounded TLA+/Lean models and real-code repros. Use for explicit formal verification or unresolved interleavings (`debug` routes here). Deep work goes to fused-formal-verification."
 ---
 
 # Formal bug hunt (router)
 
-Entry point for "debug" and for formal verification. Quick debug stays here. Anything deeper runs the `fused-formal-verification` skill (same repo, `skills/fused-formal-verification/SKILL.md`); this file only decides which mode and keeps the machine-specific tool notes.
+Router for formal verification. Where a `debug` skill is loaded, it is the entry point for "debug" and sends unresolved interleavings here; Quick debug below is for a harness without one. Anything deeper runs the `fused-formal-verification` skill (same repo, `skills/fused-formal-verification/SKILL.md`); this file only decides which mode and keeps the machine-specific tool notes.
 
-## Quick debug (default when the user just says "debug")
+## Quick debug (only when no `debug` skill is loaded)
 
 1. Restate the symptom in one line and pin the target (path, HEAD, uncommitted files).
 2. Reproduce it on the real code with the smallest script or test; print one decisive line. No reproduction → report what was tried; do not guess-fix.
-3. Find the cause (file:line) and make the minimal fix in the repo, following its rules; add a regression test that fails before and passes after. If other sessions have uncommitted work in the same files, fix in an isolated copy and apply a patch.
+3. Find the cause (file:line). Hand the reproduction to another agent: it writes a regression test that fails, and commits it alone. Then make the minimal fix in the repo, following its rules, without changing that test, and show the test fail before and pass after. If other sessions have uncommitted work in the same files, fix in an isolated copy and apply a patch.
 4. Escalate only when a specific unresolved invariant or interleaving justifies a bounded model, or when the user asks for formal verification. Timers, retries, money, or failure to reproduce alone do not require TLA+/Lean; first collect the next discriminating runtime evidence.
 
 ## Routing to fused-formal-verification
