@@ -1,14 +1,14 @@
 ---
 name: "fused-formal-verification"
-description: "Find race, state-machine and data-flow bugs with TLA+/Lean (Boris-style sweep), lock the key property in as a repo check that can fail, keep it in sync with the code, and show bugs as statecharts (pstack-style). Use for formal verification, model checking, races, locks, sessions, retries, or when tests cannot reach an interleaving."
+description: "Find race, state-machine and data-flow bugs with TLA+/Lean (Boris-style sweep), lock the key property in as a repo check that can fail, keep it in sync with the code, and show bugs as statecharts. Use for formal verification, model checking, races, locks, sessions, retries, or when tests cannot reach an interleaving."
 ---
 
 # Fused formal verification (sweep + lock-in + maintain + statechart)
 
 Four modes. Pick by the request:
-- **Create** (Phase 0–2): no verification exists yet, or a new area needs one. Phase 1 casts a wide net for bugs (the Boris Cherny-style Lean/TLA+ pass over real code). Phase 2 keeps the 1–3 properties that matter most as a checked regression (pstack create-formal-verification-skill).
-- **Maintain**: a verification exists and the code changed since (merges, refactors, edits that skipped the verify skill). pstack maintain-formal-verification-skill.
-- **Statechart**: show a model, or a bug path, to someone who decides the behavior (PM, designer, owner). pstack statechart.
+- **Create** (Phase 0–2): no verification exists yet, or a new area needs one. Phase 1 casts a wide net for bugs (the Boris Cherny-style Lean/TLA+ pass over real code). Phase 2 keeps the 1–3 properties that matter most as a checked regression.
+- **Maintain**: a verification exists and the code changed since (merges, refactors, edits that skipped the verify skill).
+- **Statechart**: show a model, or a bug path, to someone who decides the behavior (PM, designer, owner).
 - **Handoff**: always last.
 
 Phase 1 without Phase 2 rots; Phase 2 without Phase 1 verifies the easy thing; neither survives without Maintain.
@@ -112,12 +112,12 @@ The reader (PM, designer, owner) decides whether the behavior is right. A counte
 4. Map model states to the reader's labels (what they see or care about, e.g. "Paying", "Lease held, write pending"); no variable names. Label arrows as the user sees them happen ("you press play", "the connect fails"); conditions in brackets in the reader's words. Two actions that end the same share one label/arrow.
 5. Keep it readable: about 20 arrows or fewer. Merge labels that act the same before hiding steps. Never merge two states that break different rules. If you hide steps: keep every state reachable, keep at least one arrow out of each state that has a step out, hide all of an arrow's steps or none, and say in the handoff which steps are hidden.
 6. Mark each state that breaks a rule (class `breaks`; `mayBreak` when only some model states behind it break) and give the shortest path to each, numbered, in the reader's words. TLC goes past a broken state, so states after a bug can appear; keep constants small or add a CONSTRAINT.
-7. Tooling, in this order (trial 2026-11-02, `research/pstack-statechart-trial-2026-11-02.md`):
-   - Find the bugs with your own TLC run first (multi-worker, the config as written). pstack's `statechart` runs TLC with one worker and, after the first break, caps each rerun at 100,000 states and lists the other rules as "not checked"; it is a drawing tool, not the sweep.
-   - Then draw each bug path with pstack's script, one config per rule: `TLA2TOOLS=<tla2tools.jar> JAVA=<java> <pstack>/skills/statechart/scripts/statechart SPEC.tla --config RULE.cfg --view view.mjs --out DIR`. With the two env vars set it does not install anything through mise. The view gets vars as plain JS: a function is an object keyed by its domain, a set is an array, a record is an object. Above 500 states the chart holds only the bug paths, which is what the reader needs; a config where every rule holds writes no chart and the report says so.
+7. Tooling, in this order (trial 2026-11-02, `../../research/pstack-statechart-trial-2026-11-02.md`):
+   - Find the bugs with your own TLC run first (multi-worker, the config as written).
+   - Then draw with the own renderer below (do not use pstack; Hank dropped it 2026-11-18). The view gets vars as plain JS: a function is an object keyed by its domain, a set is an array, a record is an object. Keep only the bug paths when the graph is large; a config where every rule holds gets no chart and the report says so.
    - A step whose two ends get the same label is not drawn, and a hidden step on a bug path is an error. So put into `state()` whatever changes along the bug path, such as "this device's session was removed", even when the stored data did not change. Example view: `examples/statechart-view-account-binding.mjs`.
    - Render with Pele (`pele@1.9.0`) when it can be installed; when the install is blocked, render the `.mmd` with headless Chrome and Mermaid 11 and keep the group colors (`teal`/`blue`/`orange`), `breaks` and `bugPath` classes in CSS.
-   - Without pstack: dump TLC's state graph (`-dump dot,actionlabels states.dot`) and use the fallback renderer from the fused repo. Export `breaks(vars)` from `view.mjs` for the rule, generate the violating state IDs, then render:
+   - Renderer: dump TLC's state graph (`-dump dot,actionlabels states.dot`) and use the fallback renderer from the fused repo. Export `breaks(vars)` from `view.mjs` for the rule, generate the violating state IDs, then render:
      ```sh
      fused_repo="$HOME/fused-formal-verification" # change to where your fused repo checkout lives
      FUSED_REPO="$fused_repo" node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs"; import {pathToFileURL} from "node:url"; const {parseDot,parseState}=await import(pathToFileURL(`${process.env.FUSED_REPO}/scripts/tlc-dot-to-mermaid.mjs`)); import {breaks} from "./view.mjs"; const bad=parseDot(readFileSync("states.dot","utf8")).nodes.filter(n=>breaks(parseState(n.label))).map(n=>n.id); writeFileSync("bad.json",JSON.stringify(bad));'
@@ -159,5 +159,5 @@ Spec writing, repro drafting and Maintain diff-reading can go to a subagent with
 
 ## Sources
 
-- Sweep: Boris Cherny's public Lean/TLA+ bug-hunting pass over the Claude Agent SDK (primary sources and what could not be verified: `research/pstack-vs-boris-2026-11-01.md`).
+- Sweep: Boris Cherny's public Lean/TLA+ bug-hunting pass over the Claude Agent SDK (primary sources and what could not be verified: `../../research/pstack-vs-boris-2026-11-01.md`).
 - Lock-in, Maintain, Statechart: pstack by Lauren Tan (MIT, https://github.com/cursor/plugins/tree/main/pstack), rewritten and merged here; see `NOTICE`.
